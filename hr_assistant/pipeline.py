@@ -53,32 +53,30 @@ def build_hr_assistant(file_path : str = config.file_path) :
     
     return agent
 
-def ask_agent(
-    agent,
-    question: str,
-    chat_history: list[dict[str, str]] | None = None,
-) -> str:
-    """This function is use to call agent and ask query"""
+def ask_agent(agent, question, chat_history=None, return_context=False):
     logger.info("Generating response to HR assistant question")
-    
-    # applying input guard 
+
+    def _ret(answer, context=""):
+        return (answer, context) if return_context else answer
+
     input_is_safe, _ = check_input(question)
-    if not input_is_safe :
+    if not input_is_safe:
         logger.warning("Input failed guard check")
-        return REFUSAL_MESSAGE
-    
+        return _ret(REFUSAL_MESSAGE)
+
     messages = list(chat_history or [])
     messages.append({"role": "user", "content": question})
     response = agent.invoke({"messages": messages})
-    
-    # applying output guard
-    output_is_safe, _ = check_output(response['messages'][-1].content)
-    if not output_is_safe :
+
+    answer = response["messages"][-1].content
+    context = "\n\n".join(m.content for m in response["messages"] if m.type == "tool")
+
+    output_is_safe, _ = check_output(answer)
+    if not output_is_safe:
         logger.warning("Output failed guard check")
-        return REFUSAL_MESSAGE
-     
-    answer = response['messages'][-1].content
+        return _ret(REFUSAL_MESSAGE, context)
+
     logger.info("HR assistant response generated")
-    return answer
+    return _ret(answer, context)
     
     

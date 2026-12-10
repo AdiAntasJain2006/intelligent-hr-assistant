@@ -33,6 +33,7 @@ _guard_llm = ChatGroq(
     model=config.GUARD_MODEL_NAME,
     temperature=0,
     max_tokens=1024,
+    max_retries=6,
     model_kwargs={
         "response_format": {"type": "json_object"}
     },
@@ -127,7 +128,7 @@ def _check_safety(text: str, policy: str) -> tuple[bool, str]:
         logger.exception("Safety guard execution failed")
 
         # Fail closed: never bypass safety checks
-        return False, "Safety verification unavailable."
+        return False, "GUARD_ERROR: safety verification unavailable"
 
 
 # input safety 

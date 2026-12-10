@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+.vscode
+myenv
+__pycache__
+*.pyc
+logs
+rag.ipynb
+data/faiss_index

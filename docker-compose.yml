@@ -1,0 +1,78 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: aaj-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    networks:
+      - hr-network
+
+  hr-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aaj-hr-web
+    restart: unless-stopped
+    depends_on:
+      - qdrant
+    ports:
+      - "8501:8501"
+    environment:
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-false}
+      - LANGSMITH_ENDPOINT=${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-hr-assistant}
+    volumes:
+      - ./logs:/app/logs
+    command: >
+      streamlit run app.py
+      --server.port=8501
+      --server.address=0.0.0.0
+      --server.headless=true
+    networks:
+      - hr-network
+
+  hr-cli:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aaj-hr-cli
+    profiles: ["cli"]
+    depends_on:
+      - qdrant
+    env_file:
+      - .env
+    volumes:
+      - ./logs:/app/logs
+    stdin_open: true
+    tty: true
+    command: python main.py
+    networks:
+      - hr-network
+
+  hr-eval:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aaj-hr-eval
+    profiles: ["eval"]
+    depends_on:
+      - qdrant
+    env_file:
+      - .env
+    volumes:
+      - ./logs:/app/logs
+    command: python evaluation.py
+    networks:
+      - hr-network
+
+volumes:
+  qdrant_storage:
+
+networks:
+  hr-network:
+    driver: bridge

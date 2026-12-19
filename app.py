@@ -5,25 +5,24 @@ Run with: streamlit run app.py
 
 from __future__ import annotations
 
-import json
 import os
-import sys
-import threading
 import uuid
 from urllib.parse import urlparse
 
 import groq
+import litellm
 import streamlit as st
 from langchain.agents import create_agent
 from langchain_community.document_loaders import TextLoader
 from langchain_community.embeddings import JinaEmbeddings
-from langchain_groq import ChatGroq
 from langchain_qdrant import QdrantVectorStore
 from langsmith import Client as LangSmithClient
 from langsmith import traceable, tracing_context
 from qdrant_client import QdrantClient
 
 from hr_assistant import config
+from hr_assistant import guardrails as guardrails_mod
+from hr_assistant.gateways import create_session_gateway, get_gateway_stats, parse_guard_json
 from hr_assistant.logger import get_logger
 from hr_assistant.splitter import split_into_chunks
 from hr_assistant.tools import create_search_tool
@@ -31,8 +30,6 @@ from hr_assistant.tracing import check_langsmith_tracing
 from hr_assistant.vector_store import get_retriever
 
 logger = get_logger(__name__)
-
-_GUARDRAILS_IMPORT_LOCK = threading.Lock()
 
 AAJ_SYSTEM_PROMPT = (
     f"{config.system_prompt} "
@@ -74,27 +71,6 @@ def _get_owner_langsmith_client() -> LangSmithClient | None:
     )
 
 
-def _get_guardrails_module(groq_api_key: str):
-    """Lazily import hr_assistant.guardrails without leaking keys into os.environ."""
-    with _GUARDRAILS_IMPORT_LOCK:
-        if "hr_assistant.guardrails" in sys.modules:
-            return sys.modules["hr_assistant.guardrails"]
-
-        had_key = "GROQ_API_KEY" in os.environ
-        prev_key = os.environ.get("GROQ_API_KEY")
-        if not prev_key:
-            os.environ["GROQ_API_KEY"] = groq_api_key
-        try:
-            import hr_assistant.guardrails as guardrails
-
-            return guardrails
-        finally:
-            if not had_key:
-                os.environ.pop("GROQ_API_KEY", None)
-            elif not prev_key:
-                os.environ["GROQ_API_KEY"] = prev_key
-
-
 def init_session() -> None:
     """Initialize per-browser-session state."""
     defaults = {
@@ -102,9 +78,9 @@ def init_session() -> None:
         "messages": [],
         "pending_question": None,
         "connected": False,
+        "gateway": None,
         "agent": None,
         "guard_llm": None,
-        "guardrails_mod": None,
         "session_info": {},
     }
     for key, value in defaults.items():
@@ -125,9 +101,9 @@ def _clean_secret(value: str, env_prefix: str = "") -> str:
 def reset_session(clear_messages: bool = True) -> None:
     """Reset active assistant clients and optionally clear chat history."""
     st.session_state.connected = False
+    st.session_state.gateway = None
     st.session_state.agent = None
     st.session_state.guard_llm = None
-    st.session_state.guardrails_mod = None
     st.session_state.session_info = {}
     if clear_messages:
         st.session_state.messages = []
@@ -172,23 +148,13 @@ def initialize_assistant(
 ) -> None:
     """Validate user credentials and build a session-isolated AAJ HR assistant."""
     with st.status("Connecting your credentials and initializing AAJ HR Assistant...", expanded=True) as status:
-        st.write("Verifying Groq API key and initializing chat & safety models...")
+        st.write("Verifying Groq API key and initializing LiteLLM gateway...")
         groq_client = groq.Groq(api_key=groq_api_key)
         groq_client.models.list()
 
-        guardrails_mod = _get_guardrails_module(groq_api_key)
-        llm = ChatGroq(
-            model=config.LLM_model,
-            temperature=0.5,
-            api_key=groq_api_key,
-        )
-        guard_llm = ChatGroq(
-            model=config.GUARD_MODEL_NAME,
-            temperature=0,
-            max_tokens=1024,
-            model_kwargs={"response_format": {"type": "json_object"}},
-            api_key=groq_api_key,
-        )
+        gateway = create_session_gateway(groq_api_key=groq_api_key)
+        llm = gateway.get_chat_model(temperature=0.5)
+        guard_llm = gateway.get_guard_model()
 
         st.write("Verifying Jina AI embeddings API key...")
         embeddings_model = JinaEmbeddings(
@@ -239,9 +205,9 @@ def initialize_assistant(
         )
 
         parsed_url = urlparse(qdrant_url)
+        st.session_state.gateway = gateway
         st.session_state.agent = agent
         st.session_state.guard_llm = guard_llm
-        st.session_state.guardrails_mod = guardrails_mod
         st.session_state.session_info = {
             "qdrant_collection": qdrant_collection,
             "qdrant_host": parsed_url.netloc,
@@ -259,7 +225,7 @@ def initialize_assistant(
         status.update(label="AAJ Corporation HR Assistant is ready!", state="complete", expanded=False)
 
 
-def _check_safety(guard_llm: ChatGroq, text: str, policy: str) -> tuple[bool, str]:
+def _check_safety(guard_llm, text: str, policy: str) -> tuple[bool, str]:
     """Run session-isolated safety classifier; fail closed on unexpected errors."""
     try:
         response = guard_llm.invoke(
@@ -268,11 +234,11 @@ def _check_safety(guard_llm: ChatGroq, text: str, policy: str) -> tuple[bool, st
                 {"role": "user", "content": text},
             ]
         )
-        result = json.loads(response.content)
+        result = parse_guard_json(response.content)
         is_safe = result.get("violation") == 0
         reason = result.get("rationale", "")
         return is_safe, reason
-    except (groq.AuthenticationError, groq.PermissionDeniedError):
+    except (groq.AuthenticationError, groq.PermissionDeniedError, litellm.AuthenticationError):
         raise
     except Exception:
         logger.exception("Safety guard execution failed")
@@ -287,7 +253,6 @@ def _execute_guarded_turn(
     """Execute input guard, agent + Qdrant retrieval, and output guard as one traced span."""
     agent = st.session_state.agent
     guard_llm = st.session_state.guard_llm
-    guardrails_mod = st.session_state.guardrails_mod
 
     input_safe, reason = _check_safety(guard_llm, question, guardrails_mod.INPUT_POLICY)
     if not input_safe:
@@ -372,6 +337,19 @@ def render_sidebar() -> None:
                     if st.button(f"{label}: {query}", use_container_width=True, key=f"sidebar_sample_{idx}"):
                         st.session_state.pending_question = query
                         st.rerun()
+
+            with st.expander("Gateway Status", expanded=False):
+                gateway = st.session_state.get("gateway")
+                if gateway is not None:
+                    stats = get_gateway_stats(gateway)
+                    routes = gateway.get_route_summary()
+                    st.caption(f"Requests: `{stats['total_requests']}` · Cache Hits: `{stats['cache_hits']}`")
+                    st.caption(f"Fallbacks: `{stats['fallbacks_triggered']}` · Errors: `{stats['errors']}`")
+                    st.caption(f"Cache Backend: `{stats['cache_backend']}`")
+                    if stats["last_model_used"]:
+                        st.caption(f"Last Model: `{stats['last_model_used']}` ({stats['last_latency_ms']} ms)")
+                    st.caption(f"Chat Route: `{' -> '.join(routes.get('hr-chat', []))}`")
+                    st.caption(f"Guard Route: `{' -> '.join(routes.get('hr-guard', []))}`")
 
             with st.expander("Model & Pipeline Info", expanded=False):
                 st.markdown(f"**Organization:** AAJ Corporation")
@@ -553,7 +531,6 @@ def render_setup_screen() -> None:
 
 def render_chat_screen() -> None:
     """Render the active AAJ Corporation HR assistant chat interface."""
-    guardrails_mod = st.session_state.guardrails_mod
     refusal_message = guardrails_mod.REFUSAL_MESSAGE
 
     st.title("AAJ Corporation · HR Policy Assistant")
@@ -596,12 +573,12 @@ def render_chat_screen() -> None:
         with st.spinner("Searching AAJ Corporation HR policies & verifying safety..."):
             try:
                 answer = _run_turn(question, chat_history=st.session_state.messages)
-            except (groq.AuthenticationError, groq.PermissionDeniedError):
+            except (groq.AuthenticationError, groq.PermissionDeniedError, litellm.AuthenticationError):
                 st.error(
                     "Groq authentication failed. Click **Disconnect & Change Keys** in the sidebar to update your Groq API key."
                 )
                 return
-            except groq.RateLimitError:
+            except (groq.RateLimitError, litellm.RateLimitError):
                 st.error("Groq rate limit reached. Please wait a moment and try again.")
                 return
             except Exception as exc:

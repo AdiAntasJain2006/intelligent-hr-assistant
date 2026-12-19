@@ -1,79 +1,71 @@
 # AAJ Corporation — HR Policy Assistant
 
-An AI-powered **Bring-Your-Own-Keys (BYOK)** HR Assistant for **AAJ Corporation**, built with **Streamlit**, **LangChain**, **Groq**, **Jina AI Embeddings**, **Qdrant Cloud**, and **LangSmith**.
+An AI-powered **HR Assistant** for **AAJ Corporation** built with **Streamlit**, **LangChain**, **LiteLLM**, **Groq**, **Jina AI**, **Qdrant**, and **LangSmith**.
 
-Visitors can use the deployed web application with **their own** Groq, Jina AI, and Qdrant Cloud credentials while the assistant grounds answers in AAJ Corporation's HR Policy Handbook (`data/HR_Data.txt`), enforces input/output safety guardrails, and logs model telemetry to the owner's LangSmith project.
+Anyone can open the web app and use **their own** Groq, Jina AI, and Qdrant credentials to ask HR questions. The assistant answers from AAJ Corporation's HR handbook (`data/HR_Data.txt`), checks every message with safety guardrails, routes AI calls through a resilient LiteLLM gateway (with caching and automatic fallbacks), and lets the app owner monitor performance in LangSmith.
 
-> **Important:** This project is an AI demonstration for AAJ Corporation HR workflows and is not a substitute for official HR approvals or legal advice. Confirm sensitive, disputed, or exception-based matters through PeopleHub or authorized HR personnel (`hr@aajcorp.com`).
+> **New here?** Read [docs/flow.md](docs/flow.md) for a step-by-step walkthrough of how a question is answered, and [docs/architecture.md](docs/architecture.md) for a plain-English tour of the codebase.
+
+> **Note:** This project is an AI assistant for AAJ Corporation HR guidance and does not replace official HR approvals or legal advice. For sensitive or official requests, contact `hr@aajcorp.com` or PeopleHub.
 
 ---
 
-## Features
+## Key Features
 
-- **Bring-Your-Own-Keys (BYOK) Web App (`app.py`)**: Visitors connect using their own `GROQ_API_KEY`, `JINA_API_KEY`, and `QDRANT_API_KEY` / cluster endpoint. Credentials live strictly in the user's browser session and are never stored on the server.
-- **Automatic Qdrant Collection Setup**: If a visitor's Qdrant collection does not exist yet, the app automatically loads, chunks, embeds, and indexes `data/HR_Data.txt` into their Qdrant Cloud account. Existing collections are reused (with an optional rebuild toggle).
-- **AAJ Corporation Knowledge Base (`data/HR_Data.txt`)**: Comprehensive policy coverage including recruitment & ReferAAJ bonuses, onboarding & probation, working hours & FlexWork hybrid/WFH rules, leave & holidays, payroll & expense reimbursements, health insurance & benefits, performance reviews, harassment/ICC/SpeakUp reporting, and resignation/offboarding.
-- **Input & Output Safety Guardrails**: Screens both incoming questions and outgoing answers with `openai/gpt-oss-safeguard-20b` to block prompt injections, private data leaks, and unsafe responses.
-- **First-Time User Sample Queries**: Built-in categorized starter questions on the welcome screen, empty chat view, and sidebar so new users can test the assistant with one click.
-- **Owner-Side LangSmith Monitoring**: When configured via server environment variables (`LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`), every visitor turn is traced in the owner's LangSmith project without exposing the LangSmith key in the UI.
-- **CLI & Automated Evaluation**: Includes an interactive CLI (`main.py`) and a LangSmith + OpenEvals evaluation suite (`evaluation.py`).
+- **Bring-Your-Own-Keys (BYOK) Web App (`app.py`):** Visitors enter their own Groq, Jina AI, and Qdrant credentials in their browser session. Keys are never saved on the server.
+- **Automatic Knowledge Base Setup:** If a visitor's Qdrant collection is new, the app automatically splits and embeds `data/HR_Data.txt` into their Qdrant account. Existing collections are reused right away.
+- **LiteLLM Gateway (`hr_assistant/gateways.py`):**
+  - **Automatic Fallbacks:** Uses Groq as the primary model and automatically falls back to free cross-provider models (Gemini / OpenRouter, if configured) or a backup Groq model if the primary hits rate limits or errors.
+  - **Smart Caching:** Caches repeated deterministic responses in memory (or Redis via `REDIS_URL`) to reduce latency and API usage.
+  - **Retries & Cooldowns:** Retries failed calls and temporarily cools down unhealthy models.
+  - **Live Stats:** Displays request counts, cache hits, fallbacks, and latency in the Streamlit sidebar.
+- **AAJ Corporation HR Handbook (`data/HR_Data.txt`):** Covers hiring, ReferAAJ referrals, onboarding, probation, FlexWork hybrid/WFH rules, leave, holidays, payroll, expense reimbursements, health insurance, performance reviews, harassment reporting, and offboarding.
+- **Safety Guardrails (`hr_assistant/guardrails.py`):** Checks both user questions and AI answers to block prompt injections and protect private employee data.
+- **Owner-Side LangSmith Monitoring:** Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` on the server to monitor all usage in your LangSmith dashboard without exposing your key to visitors.
+- **Sample Queries, CLI & Evaluation:** Includes clickable starter questions in Streamlit, an interactive CLI (`main.py`), and automated LangSmith evaluation (`evaluation.py`).
 
 ---
 
 ## Tech Stack
 
-| Component | Technology |
+| Part | What It Uses |
 |---|---|
-| Frontend | Streamlit (`app.py`) |
-| Chat LLM | Groq — `openai/gpt-oss-120b` |
-| Safety Guardrail | Groq — `openai/gpt-oss-safeguard-20b` |
-| Embeddings | Jina AI — `jina-embeddings-v4` |
-| Vector Database | Qdrant Cloud (`langchain-qdrant`, `qdrant-client`) |
-| Agent Framework | LangChain (`langchain.agents.create_agent`) |
-| Observability & Eval | LangSmith & OpenEvals |
+| Web UI | Streamlit (`app.py`) |
+| AI Gateway | LiteLLM (`hr_assistant/gateways.py`) — fallbacks, caching, retries |
+| Chat & Eval Judge LLM | Groq `openai/gpt-oss-120b` (+ backup `llama-3.1-8b-instant` / optional Gemini & OpenRouter) |
+| Safety Guardrail | Groq `openai/gpt-oss-safeguard-20b` |
+| Embeddings | Jina AI `jina-embeddings-v4` |
+| Vector Database | Qdrant Cloud or local Docker Qdrant |
+| Monitoring & Eval | LangSmith & OpenEvals |
 
 ---
 
-## How It Works
+## Quick Start (Local)
 
-1. A user opens the Streamlit app and enters their **Groq**, **Jina AI**, and **Qdrant Cloud** credentials.
-2. The app validates the keys and checks the user's Qdrant collection:
-   - **New collection**: Loads `data/HR_Data.txt`, splits it into overlapping chunks (`chunk_size=500`, `chunk_overlap=50`), embeds them via Jina AI, and uploads them to the user's Qdrant Cloud cluster.
-   - **Existing collection**: Connects directly without re-embedding (unless rebuild is checked).
-3. When the user asks a question:
-   - **Input Guardrail** checks the prompt for injection, system-prompt extraction, or private employee data requests.
-   - **HR Agent** retrieves the top 5 matching chunks from Qdrant and generates a grounded AAJ Corporation policy answer.
-   - **Output Guardrail** verifies the answer before displaying it.
-   - **LangSmith** (if enabled by the owner on the server) records the end-to-end trace.
-
----
-
-## Local Setup
-
-### 1. Create and activate a virtual environment
+### 1. Activate environment and install dependencies
 
 ```powershell
 python -m venv myenv
 .\myenv\Scripts\Activate.ps1
-```
-
-### 2. Install dependencies
-
-```powershell
 pip install -r requirements.txt
 ```
 
-### 3. Configure `.env` (optional for Streamlit UI, required for CLI / Evaluation / LangSmith)
+### 2. Optional `.env` file
 
-Create a `.env` file in the project root (never commit `.env` to Git):
+Create a `.env` file in the project root if you want to run the CLI (`main.py`), evaluation (`evaluation.py`), or local LangSmith/fallback keys (never commit `.env` to Git):
 
 ```dotenv
-# Required for CLI (main.py) and Evaluation (evaluation.py)
+# Needed for CLI (main.py) and Evaluation (evaluation.py)
 GROQ_API_KEY=your_groq_api_key
 JINA_API_KEY=your_jina_api_key
 QDRANT_API_KEY=your_qdrant_api_key
 QDRANT_CLUSTER_ENDPOINT=https://your-cluster.cloud.qdrant.io
 QDRANT_COLLECTION_NAME=aaj-hr-assistant
+
+# Optional: Cross-provider fallback keys & Redis cache
+GEMINI_API_KEY=your_gemini_api_key
+OPENROUTER_API_KEY=your_openrouter_api_key
+REDIS_URL=redis://localhost:6379
 
 # Optional: Owner-side LangSmith monitoring
 LANGSMITH_TRACING=true
@@ -81,53 +73,59 @@ LANGSMITH_API_KEY=your_langsmith_api_key
 LANGSMITH_PROJECT=hr-assistant
 ```
 
+### 3. Run the app
+
+- **Web App (Streamlit):**
+  ```powershell
+  streamlit run app.py
+  ```
+- **Terminal CLI:**
+  ```powershell
+  python main.py
+  ```
+- **Automated Evaluation:**
+  ```powershell
+  python evaluation.py
+  ```
+
 ---
 
-## Running Locally
+## Run with Docker Compose (Microservices)
 
-### Start the Streamlit Web App
+Start the Streamlit web app alongside a local Qdrant database container:
 
 ```powershell
-streamlit run app.py
+docker compose up --build
 ```
 
-Open `http://localhost:8501`, enter your Groq, Jina AI, and Qdrant Cloud credentials in the setup form, and click **Connect & Launch Assistant**.
+Open `http://localhost:8501`. To use the local Docker Qdrant service in the UI, enter `http://qdrant:6333` as the Qdrant endpoint (with any placeholder key like `local-dev`), or enter your Qdrant Cloud details.
 
-### Start the Interactive CLI
-
-```powershell
-python main.py
-```
-
-### Run LangSmith Evaluation
+Optional CLI and evaluation containers:
 
 ```powershell
-python evaluation.py
+docker compose --profile cli run --rm hr-cli
+docker compose --profile eval run --rm hr-eval
 ```
 
 ---
 
 ## Deploying to Render
 
-1. Push this repository to **GitHub** (ensure `.env`, `myenv/`, and `logs/` are ignored via `.gitignore`).
-2. In the **Render Dashboard**, click **New +** -> **Web Service** and connect your GitHub repository.
-3. Configure the service settings:
-   - **Runtime**: `Python 3`
-   - **Build Command**:
-     ```bash
-     pip install -r requirements.txt
-     ```
-   - **Start Command**:
+1. Push your code to **GitHub** (`.env`, `myenv/`, and `logs/` are already ignored in `.gitignore`).
+2. In Render, click **New +** -> **Web Service** and select your repository.
+3. Set the build and start commands:
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:**
      ```bash
      streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
      ```
-4. Under **Environment Variables** on Render:
-   - Add your LangSmith monitoring variables if you want to track visitor usage:
-     - `LANGSMITH_TRACING=true`
-     - `LANGSMITH_API_KEY=<your_langsmith_api_key>`
-     - `LANGSMITH_PROJECT=hr-assistant`
-   - Leave `GROQ_API_KEY`, `JINA_API_KEY`, and `QDRANT_API_KEY` **unset** on Render so every visitor uses their own credentials in the app.
-5. Click **Create Web Service** to deploy.
+4. Add **Environment Variables** in Render:
+   - `LANGSMITH_TRACING=true`
+   - `LANGSMITH_API_KEY=<your_langsmith_api_key>`
+   - `LANGSMITH_PROJECT=hr-assistant`
+   - *(Optional)* `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `REDIS_URL`
+   - Leave `GROQ_API_KEY`, `JINA_API_KEY`, and `QDRANT_API_KEY` **unset** so each visitor uses their own keys in the UI.
+5. Click **Create Web Service**.
 
 ---
 
@@ -135,30 +133,29 @@ python evaluation.py
 
 ```text
 .
-├── app.py                    # BYOK Streamlit web interface (Render-ready)
-├── main.py                   # Interactive CLI demo
-├── evaluation.py             # LangSmith evaluation entry point
+├── app.py                    # BYOK Streamlit web app (Render-ready)
+├── main.py                   # Interactive terminal CLI
+├── evaluation.py             # LangSmith evaluation runner
+├── Dockerfile                # Container image definition
+├── docker-compose.yml        # Microservices setup (Qdrant + Web + CLI + Eval)
 ├── requirements.txt
-├── .gitignore
+├── docs/
+│   ├── flow.md               # Step-by-step request flow guide
+│   └── architecture.md       # Plain-English system architecture
 ├── data/
-│   └── HR_Data.txt           # AAJ Corporation HR knowledge base
+│   └── HR_Data.txt           # AAJ Corporation HR policy handbook
 └── hr_assistant/
-    ├── config.py             # Model names, chunking, and env configuration
-    ├── pipeline.py           # CLI/eval pipeline wiring
-    ├── document_loader.py    # Document loader
-    ├── splitter.py           # Recursive text chunker
+    ├── config.py             # Settings, models, and gateway constants
+    ├── gateways.py           # LiteLLM gateway (fallbacks, caching, telemetry)
+    ├── pipeline.py           # CLI & eval pipeline wiring
+    ├── document_loader.py    # Loads HR_Data.txt
+    ├── splitter.py           # Splits text into chunks
     ├── embeddings.py         # Jina embeddings wrapper
-    ├── vector_store.py       # Qdrant Cloud helpers
+    ├── vector_store.py       # Qdrant Cloud / local vector store helpers
     ├── tools.py              # HR policy search tool
     ├── agent.py              # LangChain agent builder
-    ├── guardrails.py         # Input & output safety classifiers
-    ├── tracing.py            # LangSmith tracing status logger
-    ├── logger.py             # Rotating file + console logger
+    ├── guardrails.py         # Input & output safety checks
+    ├── tracing.py            # LangSmith tracing logger
+    ├── logger.py             # File + console logging
     └── run_eval.py           # Golden dataset & OpenEvals judges
 ```
-
----
-
-## Configuration Notes
-
-Model names (`openai/gpt-oss-120b`, `openai/gpt-oss-safeguard-20b`, `jina-embeddings-v4`), chunking parameters (`chunk_size=500`, `chunk_overlap=50`), and retrieval count (`top_k=5`) are configured in `hr_assistant/config.py`.

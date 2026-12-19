@@ -1,13 +1,12 @@
-"""Step 6: connect to the LLM (the "brain" of the assistant)."""
+"""Step 6: connect to the LLM (the "brain" of the assistant) via the LiteLLM gateway."""
 
-
-from langchain_groq import ChatGroq
-from hr_assistant import config
+from hr_assistant.gateways import get_default_gateway
 from hr_assistant.logger import get_logger
 
 logger = get_logger(__name__)
 
+
 def get_llm():
-    """Return a Groq chat model. Reads GROQ_API_KEY from the environment."""
-    logger.info("Initializing LLM via Portkey")
-    return ChatGroq(model = config.LLM_model, temperature = 0.5)
+    """Return the routed chat model backed by HRGateway (LiteLLM)."""
+    logger.info("Initializing LLM via LiteLLM HRGateway")
+    return get_default_gateway().get_chat_model(temperature=0.5)

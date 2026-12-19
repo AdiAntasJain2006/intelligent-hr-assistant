@@ -8,9 +8,22 @@ load_dotenv()
 # Environment variables 
 groq_api_key = os.getenv("GROQ_API_KEY")
 jina_api_key = os.getenv("JINA_API_KEY")
+gemini_api_key = os.getenv("GEMINI_API_KEY")
+openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
+redis_url = os.getenv("REDIS_URL")
 
 #Guard
 GUARD_MODEL_NAME = "openai/gpt-oss-safeguard-20b"
+
+# Gateway (LiteLLM)
+GATEWAY_TIMEOUT_SECONDS = 30.0
+GATEWAY_MAX_RETRIES = 2
+GATEWAY_COOLDOWN_SECONDS = 60
+GATEWAY_ALLOWED_FAILS = 2
+GATEWAY_CACHE_TTL_SECONDS = 3600
+CHAT_FALLBACK_GROQ_MODEL = "llama-3.1-8b-instant"
+GEMINI_FALLBACK_MODEL = "gemini/gemini-2.5-flash"
+OPENROUTER_FALLBACK_MODEL = "openrouter/meta-llama/llama-3.3-70b-instruct:free"
 
 # VECTOR_STORE
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")

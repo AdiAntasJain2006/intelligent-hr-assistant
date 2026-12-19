@@ -12,12 +12,7 @@ message instead of continuing.
 
 import json
 
-from langchain_groq import ChatGroq
-
-from hr_assistant import config
-
-# from hr_assistant.config import GUARD_MODEL_NAME
-
+from hr_assistant.gateways import get_default_gateway, parse_guard_json
 from hr_assistant.logger import get_logger
 
 
@@ -25,19 +20,10 @@ logger = get_logger(__name__)
 
 REFUSAL_MESSAGE = "Sorry, I can't help with that request."
 
-# private varibales , private methods 
 
-# assignment , you will use portkey gateway to replay chatgroq from guardllm
-
-_guard_llm = ChatGroq(
-    model=config.GUARD_MODEL_NAME,
-    temperature=0,
-    max_tokens=1024,
-    max_retries=6,
-    model_kwargs={
-        "response_format": {"type": "json_object"}
-    },
-)
+def _get_guard_llm():
+    """Lazily return the gateway-routed guardrail model."""
+    return get_default_gateway().get_guard_model()
 
 
 
@@ -110,14 +96,15 @@ def _check_safety(text: str, policy: str) -> tuple[bool, str]:
     """Return (is_safe, reason) for the given text."""
 
     try:
-        response = _guard_llm.invoke(
+        guard_llm = _get_guard_llm()
+        response = guard_llm.invoke(
             [
                 {"role": "system", "content": policy},
                 {"role": "user", "content": text},
             ]
         )
 
-        result = json.loads(response.content)
+        result = parse_guard_json(response.content)
 
         is_safe = result.get("violation") == 0
         reason = result.get("rationale", "")

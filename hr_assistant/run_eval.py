@@ -2,7 +2,6 @@
 import os
 from dotenv import load_dotenv
 
-from langchain_groq import ChatGroq
 from langsmith import Client
 from openevals.llm import create_llm_as_judge
 from openevals.prompts import (
@@ -10,6 +9,7 @@ from openevals.prompts import (
     RAG_GROUNDEDNESS_PROMPT,
 )
 
+from hr_assistant.gateways import get_default_gateway, get_gateway_stats
 from hr_assistant.pipeline import ask_agent, build_hr_assistant
 from hr_assistant.vector_store import get_retriever, load_vec_store
 from hr_assistant.logger import get_logger
@@ -133,11 +133,7 @@ golden_dataset = [
 # Judge Model
 
 def get_judge_llm():
-    return ChatGroq(
-        model=JUDGE_MODEL_NAME,
-        temperature=0,
-        max_retries=6,                    # retry on 429
-    )
+    return get_default_gateway().get_judge_model()
 
 
 # LangSmith Dataset
@@ -248,6 +244,7 @@ def run_evaluation():
     )
 
     logger.info("Evaluation completed successfully")
+    logger.info("Gateway stats: %s", get_gateway_stats())
 
     return results
 

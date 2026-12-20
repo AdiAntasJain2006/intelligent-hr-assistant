@@ -1,13 +1,14 @@
-data\faiss_index
+# Python bytecode and local environments
+__pycache__/
+*.py[cod]
+myenv/
+venv/
+.venv/
 
+# Local settings and runtime output
 .env
+logs/
 
-myenv
-
-logs
-
+# Local development artifacts
 rag.ipynb
-
-# Local files
-rag.ipynb
-.env
+data/faiss_index/

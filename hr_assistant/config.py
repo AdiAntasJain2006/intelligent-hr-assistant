@@ -38,7 +38,6 @@ LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT")
 
 # Define path - vector_store or data 
 file_path = os.path.join('data', 'HR_Data.txt')
-vec_store_path = os.path.join('data', 'faiss_index')
 
 # Models 
 LLM_model = "openai/gpt-oss-120b"

@@ -13,10 +13,10 @@ Anyone can open the web app and use **their own** Groq, Jina AI, and Qdrant cred
 ## Key Features
 
 - **Bring-Your-Own-Keys (BYOK) Web App (`app.py`):** Visitors enter their own Groq, Jina AI, and Qdrant credentials in their browser session. Keys are never saved on the server.
-- **Automatic Knowledge Base Setup:** If a visitor's Qdrant collection is new, the app automatically splits and embeds `data/HR_Data.txt` into their Qdrant account. Existing collections are reused right away.
+- **Automatic Knowledge Base Setup:** If the selected Qdrant collection is new, the app automatically splits and embeds `data/HR_Data.txt` into it. Existing collections are reused right away.
 - **LiteLLM Gateway (`hr_assistant/gateways.py`):**
   - **Automatic Fallbacks:** Uses Groq as the primary model and automatically falls back to free cross-provider models (Gemini / OpenRouter, if configured) or a backup Groq model if the primary hits rate limits or errors.
-  - **Smart Caching:** Caches repeated deterministic responses in memory (or Redis via `REDIS_URL`) to reduce latency and API usage.
+  - **Request Caching:** LiteLLM caches eligible model calls in memory (or Redis via `REDIS_URL`) for one hour. Calls with tools attached, including the main HR answer call, are not cached; eligible guardrail and evaluation judge calls can be.
   - **Retries & Cooldowns:** Retries failed calls and temporarily cools down unhealthy models.
   - **Live Stats:** Displays request counts, cache hits, fallbacks, and latency in the Streamlit sidebar.
 - **AAJ Corporation HR Handbook (`data/HR_Data.txt`):** Covers hiring, ReferAAJ referrals, onboarding, probation, FlexWork hybrid/WFH rules, leave, holidays, payroll, expense reimbursements, health insurance, performance reviews, harassment reporting, and offboarding.

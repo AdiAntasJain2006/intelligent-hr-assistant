@@ -1,6 +1,5 @@
 """Step4 - Store cunks embeddings into vector store"""
 
-from langchain_community.vectorstores import FAISS
 from hr_assistant import config
 from hr_assistant.embeddings import get_embedding_model
 import os 
@@ -12,7 +11,7 @@ logger = get_logger(__name__)
 
 # build vector store
 def build_vec_store(chunks) :
-    """Embed every chunk and upload it into a Qdrant Cloud collection."""
+    """Embed every chunk and upload it into the configured Qdrant collection."""
     logger.info(
         "Embedding %d chunk(s) and uploading to Qdrant collection '%s'...",
         len(chunks),
@@ -30,8 +29,8 @@ def build_vec_store(chunks) :
     return vector_store
     
 # Load vector store
-def load_vec_store(path : str = config.vec_store_path):
-    """Connect to a Qdrant Cloud collection that was already built before."""
+def load_vec_store():
+    """Connect to an existing configured Qdrant collection."""
     logger.info("Connecting to existing Qdrant collection '%s'", config.QDRANT_COLLECTION_NAME)
     embeddings_model = get_embedding_model()
     return QdrantVectorStore.from_existing_collection(
@@ -42,8 +41,8 @@ def load_vec_store(path : str = config.vec_store_path):
     )
     
 # Does vector store exists
-def is_vector_store(path : str = config.vec_store_path) :
-    """Check if FAISS exists in our memory"""
+def is_vector_store() :
+    """Check whether the configured Qdrant collection exists."""
     client = QdrantClient(url=config.QDRANT_URL, api_key=config.QDRANT_API_KEY)
     return client.collection_exists(config.QDRANT_COLLECTION_NAME)
     
